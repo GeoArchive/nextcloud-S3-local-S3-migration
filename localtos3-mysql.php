@@ -8,6 +8,8 @@
 /*                     https://www.geef.nl/en/donate?action=15544                      */
 /* *********************************************************************************** */
 
+// phpcs:disable PEAR.Commenting.InlineComment.WrongStyle,PEAR.WhiteSpace.ScopeIndent.Incorrect,PEAR.WhiteSpace.ScopeIndent.IncorrectExact
+
 # best practice: run the script as the cloud-user!!
 # sudo -u clouduser php81 -d memory_limit=1024M /var/www/vhost/nextcloud/localtos3-mysql.php
 
@@ -93,34 +95,43 @@ $PATH_DATA = preg_replace('/\/*$/','',$CONFIG['datadirectory']);
 
 echo "\nconnect to sql-database...";
 // Database setup
-$mysqli = new mysqli($CONFIG['dbhost'], $CONFIG['dbuser'], $CONFIG['dbpassword'], $CONFIG['dbname']);
-if ($CONFIG['mysql.utf8mb4']) {
-  $mysqli->set_charset('utf8mb4');
+$dsn = "mysql:host={$CONFIG['dbhost']};dbname={$CONFIG['dbname']};charset=" . ($CONFIG['mysql.utf8mb4'] ? 'utf8mb4' : 'utf8');
+try {
+  $pdo = new PDO($dsn, $CONFIG['dbuser'], $CONFIG['dbpassword']);
+  $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+} catch (PDOException $e) {
+  echo "\nERROR: Database connection failed: " . $e->getMessage();
+  die;
 }
 
 ################################################################################ checks #
 $LOCAL_STORE_ID = 0;
-if ($result = $mysqli->query("SELECT * FROM `oc_storages` WHERE `id` = 'local::$PATH_DATA/'")) {
-  if ($result->num_rows>1) {
+try {
+  $stmt = $pdo->query("SELECT * FROM `oc_storages` WHERE `id` = 'local::$PATH_DATA/'");
+  $rowCount = $stmt->rowCount();
+  if ($rowCount>1) {
     echo "\nERROR: Multiple 'local::$PATH_DATA', it's an accident waiting to happen!!\n";
     die;
-  }
-  else if ($result->num_rows == 1) {
+  } else if ($rowCount == 1) {
     echo "\nFOUND 'local::$PATH_DATA', good. ";
-    $row = $result->fetch_assoc();
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
     $LOCAL_STORE_ID = $row['numeric_id']; // for creative rename command..
     echo "\nThe local store  id is:$LOCAL_STORE_ID";
   } else {
     echo "\nWARNING: no 'local::$PATH_DATA' found, therefor no sync local data > S3!\n";
   }
+} catch (PDOException $e) {
+  echo "\nERROR: Query failed: " . $e->getMessage();
+  die;
 }
 $OBJECT_STORE_ID = 0;
-if ($result = $mysqli->query("SELECT * FROM `oc_storages` WHERE `id` LIKE 'object::store:amazon::".$CONFIG['objectstore']['arguments']['bucket']."'")) {
-  if ($result->num_rows>1) {
+try {
+  $stmt = $pdo->query("SELECT * FROM `oc_storages` WHERE `id` LIKE 'object::store:amazon::".$CONFIG['objectstore']['arguments']['bucket']."'");
+  $rowCount = $stmt->rowCount();
+  if ($rowCount>1) {
     echo "\nMultiple 'object::store:amazon::".$CONFIG['objectstore']['arguments']['bucket']."' clean this up, it's an accident waiting to happen!!\n\n";
     die;
-  }
-  else if ($result->num_rows == 0) {
+  } else if ($rowCount == 0) {
     if (empty($CONFIG['objectstore'])) {
       echo "\nERROR: No 'object::store:' & NO S3 storage defined\n\n";
       die;
@@ -128,21 +139,22 @@ if ($result = $mysqli->query("SELECT * FROM `oc_storages` WHERE `id` LIKE 'objec
       echo "\nNOTE: No 'object::store:' > S3 storage  = defined\n\n";
       echo "\n Upon migration local will be renamed to object::store";
     }
-  }
-  else {
+  } else {
     echo "\nFOUND 'object::store:amazon::".$CONFIG['objectstore']['arguments']['bucket']."', OK";
-    $row = $result->fetch_assoc();
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
     $OBJECT_STORE_ID = $row['numeric_id']; // for creative rename command..
     echo "\nThe object store id is:$OBJECT_STORE_ID";
     
-    $result = $mysqli->query("SELECT `fileid` FROM `oc_filecache` WHERE `storage` = ".$OBJECT_STORE_ID);
-    if ( $result->num_rows > 0 ) {
+    $stmt2 = $pdo->query("SELECT `fileid` FROM `oc_filecache` WHERE `storage` = ".$OBJECT_STORE_ID);
+    if ($stmt2->rowCount() > 0 ) {
       echo "\n\nWARNING: if this is for a full migration remove all data with `storage` = $OBJECT_STORE_ID in your `oc_filecache` !!!!\n";
     }
     
   }
+} catch (PDOException $e) {
+  echo "\nERROR: Query failed: " . $e->getMessage();
+  die;
 }
-$result->free_result();
 
 echo "\n".
      "\n######################################################################################### ".$TEST;
@@ -267,7 +279,8 @@ $PREVIEW_DEL = [0,0];
 $PREVIEW_REM = [0,0];
 $PREVIEW_1YR = [0,0];
 
-if (!$result = $mysqli->query("SELECT `ST`.`id`, `FC`.`fileid`, `FC`.`path`, `FC`.`size`, `FC`.`storage_mtime` FROM".
+try {
+  $stmt = $pdo->query("SELECT `ST`.`id`, `FC`.`fileid`, `FC`.`path`, `FC`.`size`, `FC`.`storage_mtime` FROM".
                              " `oc_filecache` as `FC`,".
                              " `oc_storages`  as `ST`,".
                              " `oc_mimetypes` as `MT`".
@@ -280,15 +293,12 @@ if (!$result = $mysqli->query("SELECT `ST`.`id`, `FC`.`fileid`, `FC`.`path`, `FC
                               " AND `ST`.`numeric_id` = `FC`.`storage`".
                               " AND `FC`.`mimetype`   = `MT`.`id`".
                               " AND `MT`.`mimetype`  != 'httpd/unix-directory'".
-                             " ORDER BY `FC`.`storage_mtime` ASC")) {
-  echo "\nERROR: query pos 1";
-  die;
-} else {
+                             " ORDER BY `FC`.`storage_mtime` ASC");
   if ($PREVIEW_MAX_DEL > 0
    && $PREVIEW_MAX_DEL < 1) {
-    $PREVIEW_MAX_DEL*= $result->num_rows;
+    $PREVIEW_MAX_DEL*= $stmt->rowCount();
   }
-  while ($row = $result->fetch_assoc()) {
+  while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
     // Determine correct path
     if (substr($row['id'], 0, 13) == 'object::user:') {
       $path = $PATH_DATA . DIRECTORY_SEPARATOR . substr($row['id'], 13) . DIRECTORY_SEPARATOR . $row['path'];
@@ -309,7 +319,7 @@ if (!$result = $mysqli->query("SELECT `ST`.`id`, `FC`.`fileid`, `FC`.`path`, `FC
           unlink($path);
         }
         $result_s3 =  S3del($s3, $bucket, 'urn:oid:'.$row['fileid']);
-        $mysqli->query("DELETE FROM `oc_filecache` WHERE `oc_filecache`.`fileid` = ".$row['fileid']);
+        $pdo->exec("DELETE FROM `oc_filecache` WHERE `oc_filecache`.`fileid` = ".$row['fileid']);
       } else {
         echo "\nfileID ".$matches[2]." has a preview older then the set \$PREVIEW_MAX_AGE";
       }
@@ -318,14 +328,14 @@ if (!$result = $mysqli->query("SELECT `ST`.`id`, `FC`.`fileid`, `FC`.`path`, `FC
     } else {
       if (preg_match('/\/preview\/([a-f0-9]\/[a-f0-9]\/[a-f0-9]\/[a-f0-9]\/[a-f0-9]\/[a-f0-9]\/[a-f0-9]\/)?([0-9]+)\/[^\/]+$/',$path,$matches)) {
         #echo "check fileID".$matches[2].' ';
-        $result2 = $mysqli->query("SELECT `storage` FROM `oc_filecache` WHERE `oc_filecache`.`fileid` = ".$matches[2]);
-        if ($result2->num_rows == 0 ) {
+        $result2 = $pdo->query("SELECT `storage` FROM `oc_filecache` WHERE `oc_filecache`.`fileid` = ".$matches[2]);
+        if ($result2->rowCount() == 0 ) {
           if (empty($TEST)) {
             if(file_exists($path) && is_file($path)){
               unlink($path);
             }
             $result_s3 =  S3del($s3, $bucket, 'urn:oid:'.$row['fileid']);
-            $mysqli->query("DELETE FROM `oc_filecache` WHERE `oc_filecache`.`fileid` = ".$row['fileid']);
+            $pdo->exec("DELETE FROM `oc_filecache` WHERE `oc_filecache`.`fileid` = ".$row['fileid']);
           } else {
             echo "\nfileID ".$matches[2]." has a preview, but the source file does not exist, would delete the preview (fileID ".$row['fileid'].")";
           }
@@ -339,12 +349,12 @@ if (!$result = $mysqli->query("SELECT `ST`.`id`, `FC`.`fileid`, `FC`.`path`, `FC
           $PREVIEW_NOW[1] += $row['size'];
           $PREVIEW_NOW[0]++;
         }
-        $result2->free_result();
+        $result2 = null;
       } else {
         echo "\n\nERROR:  path format not as expected (".$row['fileid']." : $path)";
         echo "\n\tremove the database entry..";
         if (empty($TEST)) {
-          $mysqli->query("DELETE FROM `oc_filecache` WHERE `oc_filecache`.`fileid` = ".$row['fileid']);
+          $pdo->exec("DELETE FROM `oc_filecache` WHERE `oc_filecache`.`fileid` = ".$row['fileid']);
         }
         else {
           echo " ONLY with \$TEST = 0 the DB entry will be removed!";
@@ -354,7 +364,9 @@ if (!$result = $mysqli->query("SELECT `ST`.`id`, `FC`.`fileid`, `FC`.`path`, `FC
     }
     
   }
-  $result->free_result();
+} catch (PDOException $e) {
+  echo "\nERROR: Query failed: " . $e->getMessage();
+  die;
 }
 
 if ($PREVIEW_DEL[0] > 0
@@ -414,7 +426,8 @@ else {
       die;
     }
     
-    if (!$result = $mysqli->query("SELECT `ST`.`id`, `FC`.`fileid`, `FC`.`path`, `FC`.`storage_mtime`, `FC`.`size`, `FC`.`storage` FROM".
+    try {
+      $stmt = $pdo->query("SELECT `ST`.`id`, `FC`.`fileid`, `FC`.`path`, `FC`.`storage_mtime`, `FC`.`size`, `FC`.`storage` FROM".
                                  " `oc_filecache` AS `FC`,".
                                  " `oc_storages`  AS `ST`,".
                                  " `oc_mimetypes` AS `MT`".
@@ -425,15 +438,12 @@ else {
                                   " AND `ST`.`numeric_id` = `FC`.`storage`".
                                   " AND `FC`.`mimetype`   = `MT`.`id`".
                                   " AND `MT`.`mimetype`  != 'httpd/unix-directory'".
-                                 " ORDER BY `FC`.`path` ASC")) {
-      echo "\nERROR: query pos 2";
-      die;
-    } else {
-      if ($result->num_rows>1) {
+                                 " ORDER BY `FC`.`path` ASC");
+      if ($stmt->rowCount()>1) {
         echo "\ndouble file found in oc_filecache, this can not be!?\n";
         die;
       }
-      else if ($result->num_rows == 0) { # in s3, not in db, remove from s3
+      else if ($stmt->rowCount() == 0) { # in s3, not in db, remove from s3
         if ($showinfo) { echo $infoLine."\nID:".$object['Key']."\ton S3, but not in oc_filecache, remove..."; }
         if (!empty($TEST)) { #  && $TEST == 2
           echo ' not removed ($TEST != 0)';
@@ -445,7 +455,7 @@ else {
         $S3_removed[1]+=$object['Size'];
       }
       else { # one match, up to date?
-        $row = $result->fetch_assoc();
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
 
         // Determine correct path
         if (substr($row['id'], 0, 13) == 'object::user:') {
@@ -510,8 +520,10 @@ else {
         $prev = $new;
         echo $prev;
       }
+    } catch (PDOException $e) {
+      echo "\nERROR: Query failed: " . $e->getMessage();
+      die;
     }
-    $result->free_result();
   }
   if (!$showinfo) {
     echo str_repeat(chr(8) , strlen($prev) );
@@ -535,7 +547,8 @@ echo "\n".
      "\n#########################################################################################".
      "\ncheck files in oc_filecache... ";
 
-if (!$result = $mysqli->query("SELECT `ST`.`id`, `FC`.`fileid`, `FC`.`path`, `FC`.`storage_mtime`, `FC`.`size`, `FC`.`storage` FROM".
+try {
+  $stmt = $pdo->query("SELECT `ST`.`id`, `FC`.`fileid`, `FC`.`path`, `FC`.`storage_mtime`, `FC`.`size`, `FC`.`storage` FROM".
                              " `oc_filecache` AS `FC`,".
                              " `oc_storages`  AS `ST`,".
                              " `oc_mimetypes` AS `MT`".
@@ -547,12 +560,9 @@ if (!$result = $mysqli->query("SELECT `ST`.`id`, `FC`.`fileid`, `FC`.`path`, `FC
                               " AND `ST`.`numeric_id` = `FC`.`storage`".
                               " AND `FC`.`mimetype`   = `MT`.`id`".
                               " AND `MT`.`mimetype`  != 'httpd/unix-directory'".
-                             " ORDER BY `ST`.`id`, `FC`.`fileid` ASC")) {
-  echo "\nERROR: query pos 3\n\n";
-  die;
-} else {
+                             " ORDER BY `ST`.`id`, `FC`.`fileid` ASC");
   // Init progress
-  $complete = $result->num_rows;
+  $complete = $stmt->rowCount();
   $prev     = '';
   $current  = 0;
 
@@ -562,7 +572,7 @@ if (!$result = $mysqli->query("SELECT `ST`.`id`, `FC`.`fileid`, `FC`.`path`, `FC
   $showinfo = 0;
   
   $LOCAL_ADDED = [0,0];
-  while ($row = $result->fetch_assoc()) {
+  while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
     $current++;
 
     if (empty($objectIDs[ $row['fileid'] ]) ) {
@@ -608,7 +618,7 @@ if (!$result = $mysqli->query("SELECT `ST`.`id`, `FC`.`fileid`, `FC`.`path`, `FC
         } else {
           echo "\n".$path." (id:".$row['fileid'].") DOES NOT EXIST?!\n";
           if (empty($TEST)) {
-            $mysqli->query("DELETE FROM `oc_filecache` WHERE `oc_filecache`.`fileid` = ".$row['fileid']);
+            $pdo->exec("DELETE FROM `oc_filecache` WHERE `oc_filecache`.`fileid` = ".$row['fileid']);
             echo "\t".'removed ($TEST = 0)'."\n";
           } else {
             echo "\t".'not removed ($TEST != 0)'."\n";
@@ -630,7 +640,11 @@ if (!$result = $mysqli->query("SELECT `ST`.`id`, `FC`.`fileid`, `FC`.`path`, `FC
       echo $prev;
     }
   }
-  $result->free_result();
+} catch (PDOException $e) {
+  echo "\nERROR: Query failed: " . $e->getMessage();
+  die;
+}
+
   if (!$showinfo) {
     echo str_repeat(chr(8) , strlen($prev) );
     $new = ' DONE ';
@@ -639,7 +653,6 @@ if (!$result = $mysqli->query("SELECT `ST`.`id`, `FC`.`fileid`, `FC`.`path`, `FC
     echo $prev;
   }  
   echo "\nFiles in oc_filecache added to S3: ".$LOCAL_ADDED[0]."\t(".readableBytes($LOCAL_ADDED[1]).")";
-}
 echo "\nCopying files finished";
 
 echo "\n". # inspiration source: https://github.com/otherguy/nextcloud-cleanup/blob/main/clean.php
@@ -647,7 +660,8 @@ echo "\n". # inspiration source: https://github.com/otherguy/nextcloud-cleanup/b
      "\ncheck for canceled uploads in oc_filecache...".
      "\n=> EXPERIMENTAL, I have not had this problem, so can not test.. => check only!";
 
-if (!$result = $mysqli->query("SELECT `oc_filecache`.`fileid`, `oc_filecache`.`path`, `oc_filecache`.`parent`, `oc_storages`.`id` AS `storage`, `oc_filecache`.`size`".
+try {
+  $stmt = $pdo->query("SELECT `oc_filecache`.`fileid`, `oc_filecache`.`path`, `oc_filecache`.`parent`, `oc_storages`.`id` AS `storage`, `oc_filecache`.`size`".
                              " FROM `oc_filecache`".
                              " LEFT JOIN `oc_storages` ON `oc_storages`.`numeric_id` = `oc_filecache`.`storage`".
                              " WHERE `oc_filecache`.`parent` IN (".
@@ -655,14 +669,11 @@ if (!$result = $mysqli->query("SELECT `oc_filecache`.`fileid`, `oc_filecache`.`p
                              "   FROM `oc_filecache`".
                              "   WHERE `parent` IN (SELECT fileid FROM `oc_filecache` WHERE `path`='uploads')".
                              "   AND `storage_mtime` < UNIX_TIMESTAMP(NOW() - 24 * 60 * 60)".
-                             " ) AND `oc_storages`.`available` = 1")) {
-  echo "\nERROR: query pos 4";
-  die;
-} else {
+                             " ) AND `oc_storages`.`available` = 1");
   $S3_removed = [0,0];
   $S3_PARENTS = [];
 
-  while ($row = $result->fetch_assoc()) {
+  while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
     echo "\nCanceled upload: ".$row['path']." ( ".$row['size']." bytes)";
     $S3_removed[0]++;
     $S3_removed[1]+=$row['size'];
@@ -676,7 +687,7 @@ if (!$result = $mysqli->query("SELECT `oc_filecache`.`fileid`, `oc_filecache`.`p
     } else {
       $result_s3 =  S3del($s3, $bucket, 'urn:oid:'.$row['fileid']);
       if ($showinfo) { echo 'S3del:'.$result_s3; }
-      $mysqli->query("DELETE FROM `oc_filecache` WHERE `oc_filecache`.`fileid` = ".$row['fileid']);
+      $pdo->exec("DELETE FROM `oc_filecache` WHERE `oc_filecache`.`fileid` = ".$row['fileid']);
     }
   }
   if ($S3_removed[0] > 0 ) {
@@ -692,11 +703,14 @@ if (!$result = $mysqli->query("SELECT `oc_filecache`.`fileid`, `oc_filecache`.`p
       if (!empty($TEST) && $TEST == 2) {
         echo ' not removed ($TEST = 2)';
       } else {
-        $mysqli->query("DELETE FROM `oc_filecache` WHERE `oc_filecache`.`fileid` = ".$s3_parent);
+        $pdo->exec("DELETE FROM `oc_filecache` WHERE `oc_filecache`.`fileid` = ".$s3_parent);
         echo ' removed';
       }
     }
   }
+} catch (PDOException $e) {
+  echo "\nERROR: Query failed: " . $e->getMessage();
+  die;
 }
 
 #########################################################################################
@@ -704,18 +718,18 @@ if (empty($TEST)) {
   $dashLine = "\n".
               "\n#########################################################################################";
               
-  $mysqli->query("UPDATE `oc_storages` SET `id`=CONCAT('object::user:', SUBSTRING_INDEX(`oc_storages`.`id`,':',-1)) WHERE `oc_storages`.`id` LIKE 'home::%'");
-  $UpdatesDone = $mysqli->affected_rows;
+  $stmt = $pdo->exec("UPDATE `oc_storages` SET `id`=CONCAT('object::user:', SUBSTRING_INDEX(`oc_storages`.`id`,':',-1)) WHERE `oc_storages`.`id` LIKE 'home::%'");
+  $UpdatesDone = $stmt;
   
   //rename command
   if ($LOCAL_STORE_ID == 0
    || $OBJECT_STORE_ID== 0) { // standard rename
-    $mysqli->query("UPDATE `oc_storages` SET `id`='object::store:amazon::".$bucket."' WHERE `oc_storages`.`id` LIKE 'local::".$PATH_DATA."/'");
-    $UpdatesDone.= '/'.$mysqli->affected_rows;
+    $stmt2 = $pdo->exec("UPDATE `oc_storages` SET `id`='object::store:amazon::".$bucket."' WHERE `oc_storages`.`id` LIKE 'local::".$PATH_DATA."/'");
+    $UpdatesDone.= '/'.$stmt2;
   } else {
-    $mysqli->query("UPDATE `oc_filecache` SET `storage` = '".$OBJECT_STORE_ID."' WHERE `storage` = '".$LOCAL_STORE_ID."'");
-    $UpdatesDone.= '/'.$mysqli->affected_rows;
-    #$mysqli->query("DELETE FROM `oc_storages` WHERE `oc_storages`.`numeric_id` = ".$OBJECT_STORE_ID);
+    $stmt3 = $pdo->exec("UPDATE `oc_filecache` SET `storage` = '".$OBJECT_STORE_ID."' WHERE `storage` = '".$LOCAL_STORE_ID."'");
+    $UpdatesDone.= '/'.$stmt3;
+    #$pdo->exec("DELETE FROM `oc_storages` WHERE `oc_storages`.`numeric_id` = ".$OBJECT_STORE_ID);
   }
   if ($UpdatesDone == '0/0' ) {
 #    echo $dashLine." no modefications needed";
@@ -724,8 +738,8 @@ if (empty($TEST)) {
   }
 
   foreach ($users as $key => $value) {
-    $mysqli->query("UPDATE `oc_mounts` SET `mount_provider_class` = REPLACE(`mount_provider_class`, 'LocalHomeMountProvider', 'ObjectHomeMountProvider') WHERE `user_id` = '".$key."'");
-    if ($mysqli->affected_rows == 1) {
+    $stmt4 = $pdo->exec("UPDATE `oc_mounts` SET `mount_provider_class` = REPLACE(`mount_provider_class`, 'LocalHomeMountProvider', 'ObjectHomeMountProvider') WHERE `user_id` = '".$key."'");
+    if ($stmt4 == 1) {
       echo $dashLine."\n-Changed mount provider class off ".$key." from home to object";
       $dashLine = '';
     }
